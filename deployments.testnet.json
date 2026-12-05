@@ -1,0 +1,8 @@
+{
+  "network": "pudge-testnet",
+  "contract": "ed25519-lock",
+  "txHash": "0x8e5144bed23529f169813bb56eca02a6ff004f0c585c4b2b0b9b82bea56a0c93",
+  "codeHash": "0xc090a9fb5aece620586a0bee1c4c6655043f94e874e933b02ce8a06e63bd0311",
+  "hashType": "data2",
+  "binarySizeBytes": 81768
+}

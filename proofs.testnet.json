@@ -1,0 +1,28 @@
+{
+  "network": "pudge-testnet",
+  "deployTxHash": "0x8e5144bed23529f169813bb56eca02a6ff004f0c585c4b2b0b9b82bea56a0c93",
+  "codeHash": "0xc090a9fb5aece620586a0bee1c4c6655043f94e874e933b02ce8a06e63bd0311",
+  "runs": [
+    {
+      "mode": "Solana",
+      "internalPubkey": "GJoobv8zJ1tMUi8ke5NKHWqYu8YHgL56QstdanzmfhHx",
+      "ckbAddress": "ckt1qrqfp20mttkwvgzcdg97u8zvve2sg0u5ap6wjvas9n52qmnrh5p3zpqq0gt8g329zh8wgkx0vpv0z5vvyhy2krs63fluq9",
+      "fundTxHash": "0x1fd2262b75a873815f5e9c1b5f4959692f921eed74859ad00158d0e0bd5ab8af",
+      "spendTxHash": "0x9063cece4ba0d4473c5b59ab7bb9c7e2a2f9f1da5a4977c0ebfb1bb0c319b8f4"
+    },
+    {
+      "mode": "Stellar SEP-53",
+      "internalPubkey": "wqFQpjz5Npe4wbQMm6adWkV7QzwewX82FCBJjK8ahVX",
+      "ckbAddress": "ckt1qrqfp20mttkwvgzcdg97u8zvve2sg0u5ap6wjvas9n52qmnrh5p3zpqpgda6m6cd7q0wjfm3l5lhc8kr8ppn2j3g22qqj0",
+      "fundTxHash": "0xe597d42c206170371e24ed6875bb33e20710721ebcadca6d433b95023093a1b3",
+      "spendTxHash": "0x36c9677d1a0b9713d14f4eb5f9f0d0f54cb02fe6579eddd55e6bab7e94271620"
+    },
+    {
+      "mode": "Sui PersonalMessage",
+      "internalPubkey": "GpcsZdhYwcJCg9vfWtADCtrbGLW5BjnirqzrgdaxDLU6",
+      "ckbAddress": "ckt1qrqfp20mttkwvgzcdg97u8zvve2sg0u5ap6wjvas9n52qmnrh5p3zpqzcu96fzk48jawgndp4r3pqr7e46u2y6mmp7mpnn",
+      "fundTxHash": "0xda382f18a6af6d81e3c9dc0a4bf86c9f6b2b3c6e6974196655b69ca1259efc4e",
+      "spendTxHash": "0xf9a10976fc39db032647ca4b974d3d8103a52500f4284a3f02ec308ce61d784a"
+    }
+  ]
+}
