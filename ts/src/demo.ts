@@ -3,8 +3,8 @@ import crypto from "node:crypto";
 import {
   ED25519_MODE_SOLANA,
   ED25519_MODE_STELLAR_SEP53,
-  SignerEd25519PrivateKey,
 } from "./index.js";
+import { SignerEd25519PrivateKey } from "./node.js";
 
 const client = new ccc.ClientPublicTestnet();
 const dummyLockConfig = {

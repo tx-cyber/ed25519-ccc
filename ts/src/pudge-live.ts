@@ -7,8 +7,8 @@ import {
   ED25519_MODE_STELLAR_SEP53,
   ED25519_MODE_SUI,
   Ed25519LockConfig,
-  SignerEd25519PrivateKey,
 } from "./index.js";
+import { SignerEd25519PrivateKey } from "./node.js";
 
 function loadEnv(envPath: string): Record<string, string> {
   const out: Record<string, string> = {};

@@ -1,7 +1,5 @@
 import { ccc } from "@ckb-ccc/core";
-import { blake2b } from "@noble/hashes/blake2.js";
 import bs58 from "bs58";
-import crypto from "node:crypto";
 
 
 export const ED25519_MODE_SOLANA = 0x00;
@@ -9,12 +7,40 @@ export const ED25519_MODE_STELLAR_SEP53 = 0x01;
 export const ED25519_MODE_SUI = 0x02;
 
 const WITNESS_LOCK_PLACEHOLDER = ccc.hexFrom(new Uint8Array(96));
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 
 export interface Ed25519LockConfig {
   codeHash: ccc.HexLike;
   hashType: ccc.HashTypeLike;
   cellDep: ccc.CellDepLike;
+}
+
+
+function decodeStellarPublicKey(gAddress: string): Uint8Array {
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+
+  for (const ch of gAddress.toUpperCase()) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) {
+      throw new Error("invalid stellar address character");
+    }
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+
+  // stellar strkey layout: version(1) + pubkey(32) + crc16(2)
+  if (out.length !== 35 || out[0] !== 6 << 3) {
+    throw new Error("invalid stellar ed25519 strkey");
+  }
+
+  return new Uint8Array(out.slice(1, 33));
 }
 
 
@@ -73,26 +99,16 @@ export abstract class SignerEd25519 extends ccc.Signer {
   async signOnlyTransaction(txLike: ccc.TransactionLike): Promise<ccc.Transaction> {
     const tx = ccc.Transaction.from(txLike);
     const lock = await this.getLockScript();
-    const lockHash = lock.hash();
-
-    let groupIdx = -1;
-    for (let i = 0; i < tx.inputs.length; i++) {
-      await tx.inputs[i].completeExtraInfos(this.client);
-      if (tx.inputs[i].cellOutput?.lock.hash() === lockHash) {
-        groupIdx = i;
-        break;
-      }
-    }
-
-    if (groupIdx === -1) return tx;
-
-    const witness0 = tx.getWitnessArgsAt(groupIdx) ?? ccc.WitnessArgs.from({});
-    witness0.lock = WITNESS_LOCK_PLACEHOLDER;
-    tx.setWitnessArgsAt(groupIdx, witness0);
 
     const sighashAll = await tx.getSignHashInfo(lock, this.client);
     if (!sighashAll) {
-      throw new Error("failed to compute ckb sighash_all");
+      return tx;
+    }
+
+    const witness0 = tx.getWitnessArgs(sighashAll.position) ?? ccc.WitnessArgs.from({});
+    if (!witness0.lock || ccc.bytesFrom(witness0.lock).length !== 96) {
+      witness0.lock = WITNESS_LOCK_PLACEHOLDER;
+      tx.setWitnessArgs(sighashAll.position, witness0);
     }
 
     const hexMsg = ccc.hexFrom(sighashAll.message).slice(2);
@@ -100,7 +116,7 @@ export abstract class SignerEd25519 extends ccc.Signer {
     const pubkey = await this.getEd25519PublicKey();
 
     witness0.lock = ccc.hexFrom(ccc.bytesConcat(sig, pubkey));
-    tx.setWitnessArgsAt(groupIdx, witness0);
+    tx.setWitnessArgs(sighashAll.position, witness0);
 
     return tx;
   }
@@ -163,18 +179,23 @@ export class SignerStellarFreighter extends SignerEd25519 {
     client: ccc.Client,
     lockConfig: Ed25519LockConfig,
     private readonly freighter: {
-      requestAccess: () => Promise<{ address: string }>;
-      signMessage: (msg: string, opts?: { address?: string }) => Promise<{ signedMessage: string }>;
-      decodeStrKeyEd25519PublicKey: (gAddress: string) => Uint8Array;
+      requestAccess: () => Promise<{ address?: string; error?: string }>;
+      signMessage: (
+        msg: string,
+        opts?: { address?: string },
+      ) => Promise<{ signedMessage?: string; error?: string }>;
     },
   ) {
     super(client, lockConfig, ED25519_MODE_STELLAR_SEP53);
   }
 
   async connect(): Promise<void> {
-    const { address } = await this.freighter.requestAccess();
-    this.stellarAddress = address;
-    this.pubkey = this.freighter.decodeStrKeyEd25519PublicKey(address);
+    const res = await this.freighter.requestAccess();
+    if (res.error || !res.address) {
+      throw new Error(res.error ?? "freighter access denied");
+    }
+    this.stellarAddress = res.address;
+    this.pubkey = decodeStellarPublicKey(res.address);
   }
 
   async isConnected(): Promise<boolean> {
@@ -196,118 +217,90 @@ export class SignerStellarFreighter extends SignerEd25519 {
   }
 
   async signUtf8Hex(hexMessage: string): Promise<Uint8Array> {
-    const { signedMessage } = await this.freighter.signMessage(hexMessage, {
+    const res = await this.freighter.signMessage(hexMessage, {
       address: this.stellarAddress,
     });
-    return new Uint8Array(Buffer.from(signedMessage, "base64"));
+    if (res.error || !res.signedMessage) {
+      throw new Error(res.error ?? "freighter signature rejected");
+    }
+    return ccc.bytesFrom(res.signedMessage, "base64");
   }
 }
 
 
+export interface SuiWalletStandardAccount {
+  address: string;
+  publicKey: Uint8Array;
+}
+
+export interface SuiWalletStandard {
+  features: {
+    "standard:connect": {
+      connect: () => Promise<{ accounts: readonly SuiWalletStandardAccount[] }>;
+    };
+    "sui:signPersonalMessage": {
+      signPersonalMessage: (input: {
+        message: Uint8Array;
+        account: SuiWalletStandardAccount;
+      }) => Promise<{ signature: string }>;
+    };
+  };
+}
+
+
 export class SignerSuiWallet extends SignerEd25519 {
-  private pubkey?: Uint8Array;
-  private suiAddress?: string;
+  private account?: SuiWalletStandardAccount;
 
   constructor(
     client: ccc.Client,
     lockConfig: Ed25519LockConfig,
-    private readonly wallet: {
-      connect: () => Promise<{ address: string; publicKey: Uint8Array }>;
-      signPersonalMessage: (input: { message: Uint8Array }) => Promise<{ signature: string }>;
-    },
+    private readonly wallet: SuiWalletStandard,
   ) {
     super(client, lockConfig, ED25519_MODE_SUI);
   }
 
   async connect(): Promise<void> {
-    const res = await this.wallet.connect();
-    this.suiAddress = res.address;
-    this.pubkey = res.publicKey;
+    const { accounts } = await this.wallet.features["standard:connect"].connect();
+    const first = accounts[0];
+    if (!first) {
+      throw new Error("no sui account returned");
+    }
+    this.account = first;
   }
 
   async isConnected(): Promise<boolean> {
-    return Boolean(this.pubkey);
+    return Boolean(this.account);
   }
 
   async getEd25519PublicKey(): Promise<Uint8Array> {
-    if (!this.pubkey) {
+    if (!this.account) {
       throw new Error("sui wallet not connected");
     }
-    return this.pubkey;
+    return new Uint8Array(this.account.publicKey);
   }
 
   async getInternalAddress(): Promise<string> {
-    if (!this.suiAddress) {
+    if (!this.account) {
       throw new Error("sui wallet not connected");
     }
-    return this.suiAddress;
+    return this.account.address;
   }
 
   async signUtf8Hex(hexMessage: string): Promise<Uint8Array> {
-    const { signature } = await this.wallet.signPersonalMessage({
+    if (!this.account) {
+      throw new Error("sui wallet not connected");
+    }
+
+    const { signature } = await this.wallet.features["sui:signPersonalMessage"].signPersonalMessage({
       message: new TextEncoder().encode(hexMessage),
+      account: this.account,
     });
 
-    // sui returns 97 bytes as flag(1) + sig(64) + pubkey(32)
-    const raw = Buffer.from(signature, "base64");
-    return new Uint8Array(raw.subarray(1, 65));
-  }
-}
-
-
-export class SignerEd25519PrivateKey extends SignerEd25519 {
-  private readonly privateKeyObj: crypto.KeyObject;
-  private readonly rawPubkey: Uint8Array;
-
-  constructor(
-    client: ccc.Client,
-    lockConfig: Ed25519LockConfig,
-    mode: number,
-    seed32: Uint8Array,
-  ) {
-    super(client, lockConfig, mode);
-
-    const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
-    this.privateKeyObj = crypto.createPrivateKey({
-      key: Buffer.concat([pkcs8Prefix, Buffer.from(seed32)]),
-      format: "der",
-      type: "pkcs8",
-    });
-
-    const spki = crypto
-      .createPublicKey(this.privateKeyObj)
-      .export({ format: "der", type: "spki" });
-    this.rawPubkey = new Uint8Array(spki.subarray(spki.length - 32));
-  }
-
-  async connect(): Promise<void> {}
-
-  async isConnected(): Promise<boolean> {
-    return true;
-  }
-
-  async getEd25519PublicKey(): Promise<Uint8Array> {
-    return this.rawPubkey;
-  }
-
-  async getInternalAddress(): Promise<string> {
-    return bs58.encode(this.rawPubkey);
-  }
-
-  async signUtf8Hex(hexMessage: string): Promise<Uint8Array> {
-    const msgBytes = Buffer.from(hexMessage, "utf8");
-    let payload: Uint8Array = msgBytes;
-
-    if (this.mode === ED25519_MODE_STELLAR_SEP53) {
-      payload = crypto
-        .createHash("sha256")
-        .update(Buffer.concat([Buffer.from("Stellar Signed Message:\n", "utf8"), msgBytes]))
-        .digest();
-    } else if (this.mode === ED25519_MODE_SUI) {
-      const intentMsg = Buffer.concat([Buffer.from([3, 0, 0, msgBytes.length]), msgBytes]);
-      payload = blake2b(intentMsg, { dkLen: 32 });
+    // sui serialized signature: [flag(1) || sig(64) || pubkey(32)], flag 0x00 = ed25519
+    const raw = ccc.bytesFrom(signature, "base64");
+    if (raw.length !== 97 || raw[0] !== 0x00) {
+      throw new Error("expected 97-byte ed25519 sui signature");
     }
-
-    return new Uint8Array(crypto.sign(null, payload, this.privateKeyObj));
+    return raw.slice(1, 65);
   }
 }

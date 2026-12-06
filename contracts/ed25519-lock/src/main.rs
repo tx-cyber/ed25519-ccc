@@ -84,8 +84,10 @@ fn extract_witness_lock(witness: &[u8]) -> Result<(&[u8], usize, usize), Error> 
     let total = read_u32_le(&witness[0..4]) as usize;
     let off0 = read_u32_le(&witness[4..8]) as usize;
     let off1 = read_u32_le(&witness[8..12]) as usize;
+    let off2 = read_u32_le(&witness[12..16]) as usize;
 
-    if total != witness.len() || off0 >= off1 || off1 > total || off0 + 4 > off1 {
+    // enforce standard 3-field WitnessArgs header so optional input/output_type fields cannot shift offsets
+    if total != witness.len() || off0 != 16 || off0 >= off1 || off1 > off2 || off2 > total {
         return Err(Error::InvalidWitnessLen);
     }
 
